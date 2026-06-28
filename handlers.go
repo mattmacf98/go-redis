@@ -62,5 +62,14 @@ func dispatchCommand(tokens []string, conn net.Conn, store *store.Store) {
 	case "DEL", "DELETE":
 		deleteMessage := commands.NewDeleteMessage(tokens[1:])
 		deleteMessage.Handle(conn, store)
+	case "INCR":
+		incrMessage := commands.NewIncrMessage(tokens[1:])
+		incrMessage.Handle(conn, store)
+	case "DECR":
+		decrMessage := commands.NewDecrMessage(tokens[1:])
+		decrMessage.Handle(conn, store)
+	case "EXISTS":
+		existsMessage := commands.NewExistsMessage(tokens[1:])
+		existsMessage.Handle(conn, store)
 	}
 }

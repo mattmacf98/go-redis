@@ -89,6 +89,27 @@ func TestE2E(t *testing.T) {
 			t.Fatalf("DEL missing key: got %q, want 0", got)
 		}
 	})
+
+	t.Run("incr and decr", func(t *testing.T) {
+		key := "e2e-incr-decr"
+		if got := redisCLI(t, "INCR", key); got != "1" {
+			t.Fatalf("INCR: got %q, want 1", got)
+		}
+		if got := redisCLI(t, "DECR", key); got != "0" {
+			t.Fatalf("DECR: got %q, want 0", got)
+		}
+	})
+
+	t.Run("exists", func(t *testing.T) {
+		key := "e2e-exists"
+		if got := redisCLI(t, "EXISTS", key); got != "0" {
+			t.Fatalf("EXISTS: got %q, want 0", got)
+		}
+		redisCLI(t, "SET", key, "value")
+		if got := redisCLI(t, "EXISTS", key); got != "1" {
+			t.Fatalf("EXISTS: got %q, want 1", got)
+		}
+	})
 }
 
 func requireRedisCLI(t *testing.T) {
