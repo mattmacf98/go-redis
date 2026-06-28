@@ -3,7 +3,6 @@ package store
 import (
 	"fmt"
 	"strconv"
-	"sync"
 	"time"
 )
 
@@ -12,18 +11,14 @@ type StoreEntry struct {
 	ExpireTimeMS int64
 }
 type Store struct {
-	Data  map[string]StoreEntry
-	Mutex sync.Mutex
+	Data map[string]StoreEntry
 }
 
 func NewStore() *Store {
-	return &Store{Data: make(map[string]StoreEntry), Mutex: sync.Mutex{}}
+	return &Store{Data: make(map[string]StoreEntry)}
 }
 
 func (d *Store) Set(key string, value string, expireTimeMS int64) {
-	d.Mutex.Lock()
-	defer d.Mutex.Unlock()
-
 	if expireTimeMS > 0 {
 		expireTimeMS = time.Now().UnixMilli() + expireTimeMS
 	} else {
@@ -33,8 +28,6 @@ func (d *Store) Set(key string, value string, expireTimeMS int64) {
 }
 
 func (d *Store) Get(key string) (*StoreEntry, error) {
-	d.Mutex.Lock()
-	defer d.Mutex.Unlock()
 	value, ok := d.Data[key]
 	if !ok {
 		return nil, fmt.Errorf("key not found")
@@ -48,8 +41,6 @@ func (d *Store) Get(key string) (*StoreEntry, error) {
 }
 
 func (d *Store) Delete(key string) int {
-	d.Mutex.Lock()
-	defer d.Mutex.Unlock()
 	if _, ok := d.Data[key]; !ok {
 		return 0
 	}
@@ -58,18 +49,13 @@ func (d *Store) Delete(key string) int {
 }
 
 func (d *Store) Incr(key string) (int, error) {
-	d.Mutex.Lock()
-	defer d.Mutex.Unlock()
 	return d.applyDelta(key, 1)
 }
 
 func (d *Store) Decr(key string) (int, error) {
-	d.Mutex.Lock()
-	defer d.Mutex.Unlock()
 	return d.applyDelta(key, -1)
 }
 
-// applyDelta performs an atomic read-modify-write. Callers must hold d.Mutex.
 func (d *Store) applyDelta(key string, delta int) (int, error) {
 	entry, ok := d.Data[key]
 	expired := ok && entry.ExpireTimeMS > 0 && time.Now().UnixMilli() > entry.ExpireTimeMS
