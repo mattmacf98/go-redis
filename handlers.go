@@ -6,6 +6,7 @@ import (
 	"go-redis/commands"
 	"go-redis/parser"
 	"go-redis/store"
+	"io"
 	"log"
 	"net"
 	"strings"
@@ -18,7 +19,9 @@ func handleConnection(conn net.Conn, store *store.Store) {
 	for {
 		value, err := parser.ReadValue(reader)
 		if err != nil {
-			log.Printf("Read error: %v", err)
+			if err != io.EOF && err != io.ErrUnexpectedEOF {
+				log.Printf("Read error: %v", err)
+			}
 			return
 		}
 		tokens := extractTokens(value, conn)
