@@ -68,5 +68,8 @@ func dispatchCommand(tokens []string, conn net.Conn) {
 	case "PING":
 		pingMessage := commands.NewPingMessage()
 		pingMessage.Handle(conn)
+	case "ECHO":
+		echoMessage := commands.NewEchoMessage(tokens[1])
+		echoMessage.Handle(conn)
 	}
 }
