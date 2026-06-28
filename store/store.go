@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -54,4 +55,35 @@ func (d *Store) Delete(key string) int {
 	}
 	delete(d.Data, key)
 	return 1
+}
+
+func (d *Store) Incr(key string) (int, error) {
+	d.Mutex.Lock()
+	defer d.Mutex.Unlock()
+	return d.applyDelta(key, 1)
+}
+
+func (d *Store) Decr(key string) (int, error) {
+	d.Mutex.Lock()
+	defer d.Mutex.Unlock()
+	return d.applyDelta(key, -1)
+}
+
+// applyDelta performs an atomic read-modify-write. Callers must hold d.Mutex.
+func (d *Store) applyDelta(key string, delta int) (int, error) {
+	entry, ok := d.Data[key]
+	expired := ok && entry.ExpireTimeMS > 0 && time.Now().UnixMilli() > entry.ExpireTimeMS
+
+	if !ok || expired {
+		d.Data[key] = StoreEntry{Value: strconv.Itoa(delta), ExpireTimeMS: -1}
+		return delta, nil
+	}
+
+	currentValue, err := strconv.Atoi(entry.Value)
+	if err != nil {
+		return 0, fmt.Errorf("value is not an integer or out of range")
+	}
+	newValue := currentValue + delta
+	d.Data[key] = StoreEntry{Value: strconv.Itoa(newValue), ExpireTimeMS: entry.ExpireTimeMS}
+	return newValue, nil
 }

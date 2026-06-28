@@ -3,11 +3,14 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -110,6 +113,131 @@ func TestE2E(t *testing.T) {
 			t.Fatalf("EXISTS: got %q, want 1", got)
 		}
 	})
+}
+
+func TestE2EConcurrentIncrDecr(t *testing.T) {
+	requireRedisCLI(t)
+	t.Run("many clients incr", func(t *testing.T) {
+		const clients = 100
+		key := "e2e-concurrent-incr"
+
+		redisCLI(t, "DEL", key)
+		redisCLI(t, "SET", key, "0")
+
+		runConcurrent(t, clients, func() error {
+			_, err := redisCommand(testAddr, "INCR", key)
+			return err
+		})
+
+		want := strconv.Itoa(clients)
+		if got := redisCLI(t, "GET", key); got != want {
+			t.Fatalf("GET after %d concurrent INCR: got %q, want %q (lost updates indicate non-atomic INCR)", clients, got, want)
+		}
+	})
+
+	t.Run("balanced incr and decr", func(t *testing.T) {
+		const clients = 50
+		const opsPerClient = 20
+		key := "e2e-concurrent-incr-decr"
+
+		redisCLI(t, "DEL", key)
+		redisCLI(t, "SET", key, "0")
+
+		var wg sync.WaitGroup
+		errs := make(chan error, clients*2)
+
+		for range clients {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range opsPerClient {
+					if _, err := redisCommand(testAddr, "INCR", key); err != nil {
+						errs <- err
+						return
+					}
+				}
+			}()
+		}
+		for range clients {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range opsPerClient {
+					if _, err := redisCommand(testAddr, "DECR", key); err != nil {
+						errs <- err
+						return
+					}
+				}
+			}()
+		}
+
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatal(err)
+		}
+
+		if got := redisCLI(t, "GET", key); got != "0" {
+			t.Fatalf("GET after balanced concurrent INCR/DECR: got %q, want 0 (race indicates non-atomic updates)", got)
+		}
+	})
+}
+
+func runConcurrent(t *testing.T, n int, fn func() error) {
+	t.Helper()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := fn(); err != nil {
+				errs <- err
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
+func redisCommand(addr string, args ...string) (string, error) {
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+
+	var cmd strings.Builder
+	fmt.Fprintf(&cmd, "*%d\r\n", len(args))
+	for _, arg := range args {
+		fmt.Fprintf(&cmd, "$%d\r\n%s\r\n", len(arg), arg)
+	}
+	if _, err := conn.Write([]byte(cmd.String())); err != nil {
+		return "", err
+	}
+
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		return "", err
+	}
+	line = strings.TrimSpace(line)
+
+	switch {
+	case strings.HasPrefix(line, ":"):
+		return line[1:], nil
+	case strings.HasPrefix(line, "+"):
+		return line[1:], nil
+	case strings.HasPrefix(line, "-"):
+		return "", fmt.Errorf("redis error: %s", line[1:])
+	default:
+		return "", fmt.Errorf("unexpected redis response: %q", line)
+	}
 }
 
 func requireRedisCLI(t *testing.T) {
