@@ -46,8 +46,12 @@ func (d *Store) Get(key string) (*StoreEntry, error) {
 	return &value, nil
 }
 
-func (d *Store) Delete(key string) {
+func (d *Store) Delete(key string) int {
 	d.Mutex.Lock()
 	defer d.Mutex.Unlock()
+	if _, ok := d.Data[key]; !ok {
+		return 0
+	}
 	delete(d.Data, key)
+	return 1
 }

@@ -1,0 +1,130 @@
+//go:build e2e
+
+package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+var testAddr string
+
+func TestMain(m *testing.M) {
+	port, err := freePort()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "free port: %v\n", err)
+		os.Exit(1)
+	}
+	testAddr = "127.0.0.1:" + port
+
+	stop, err := startServer(testAddr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "start server: %v\n", err)
+		os.Exit(1)
+	}
+	defer stop()
+
+	if err := waitForServer(testAddr); err != nil {
+		fmt.Fprintf(os.Stderr, "wait for server: %v\n", err)
+		os.Exit(1)
+	}
+
+	os.Exit(m.Run())
+}
+
+func TestE2E(t *testing.T) {
+	requireRedisCLI(t)
+
+	t.Run("ping", func(t *testing.T) {
+		if got := redisCLI(t, "PING"); got != "PONG" {
+			t.Fatalf("PING: got %q, want PONG", got)
+		}
+	})
+
+	t.Run("echo", func(t *testing.T) {
+		if got := redisCLI(t, "ECHO", "hello"); got != "hello" {
+			t.Fatalf("ECHO: got %q, want hello", got)
+		}
+	})
+
+	t.Run("set and get", func(t *testing.T) {
+		key := "e2e-set-get"
+		if got := redisCLI(t, "SET", key, "world"); got != "OK" {
+			t.Fatalf("SET: got %q, want OK", got)
+		}
+		if got := redisCLI(t, "GET", key); got != "world" {
+			t.Fatalf("GET: got %q, want world", got)
+		}
+	})
+
+	t.Run("set with expiry", func(t *testing.T) {
+		key := "e2e-expire"
+		if got := redisCLI(t, "SET", key, "temp", "PX", "200"); got != "OK" {
+			t.Fatalf("SET PX: got %q, want OK", got)
+		}
+		if got := redisCLI(t, "GET", key); got != "temp" {
+			t.Fatalf("GET before expiry: got %q, want temp", got)
+		}
+		time.Sleep(300 * time.Millisecond)
+		if got := redisCLI(t, "GET", key); !isNil(got) {
+			t.Fatalf("GET after expiry: got %q, want nil", got)
+		}
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		key := "e2e-del"
+		redisCLI(t, "SET", key, "gone")
+		if got := redisCLI(t, "DEL", key); got != "1" {
+			t.Fatalf("DEL existing key: got %q, want 1", got)
+		}
+		if got := redisCLI(t, "GET", key); !isNil(got) {
+			t.Fatalf("GET after DEL: got %q, want nil", got)
+		}
+		if got := redisCLI(t, "DEL", key); got != "0" {
+			t.Fatalf("DEL missing key: got %q, want 0", got)
+		}
+	})
+}
+
+func requireRedisCLI(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("redis-cli"); err != nil {
+		t.Skip("redis-cli not found in PATH")
+	}
+}
+
+func redisCLI(t *testing.T, args ...string) string {
+	t.Helper()
+	requireRedisCLI(t)
+
+	host, port, err := net.SplitHostPort(testAddr)
+	if err != nil {
+		t.Fatalf("split test addr: %v", err)
+	}
+
+	cliArgs := append([]string{"-h", host, "-p", port}, args...)
+	out, err := exec.Command("redis-cli", cliArgs...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("redis-cli %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func isNil(s string) bool {
+	return s == "" || s == "(nil)"
+}
+
+func freePort() (string, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	return fmt.Sprintf("%d", port), nil
+}

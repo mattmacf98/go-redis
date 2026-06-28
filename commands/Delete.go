@@ -17,8 +17,8 @@ func (m *DeleteMessage) ToBytes() []byte {
 	return []byte("$" + strconv.Itoa(len(m.Key)) + "\r\n" + m.Key + "\r\n")
 }
 func (m *DeleteMessage) Handle(conn net.Conn, store *store.Store) error {
-	store.Delete(m.Key)
-	_, err := conn.Write([]byte("+OK\r\n"))
+	n := store.Delete(m.Key)
+	_, err := conn.Write([]byte(":" + strconv.Itoa(n) + "\r\n"))
 	if err != nil {
 		return err
 	}
